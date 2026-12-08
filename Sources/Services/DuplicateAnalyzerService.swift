@@ -24,7 +24,7 @@ final class DuplicateAnalyzerService: ObservableObject {
 
     private var scanTask: Task<Void, Never>?
 
-    private static var cacheURL: URL {
+    nonisolated private static var cacheURL: URL {
         let base = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
             ?? FileManager.default.temporaryDirectory
         return base.appendingPathComponent("limpiafotos-analysis-v1.json")
