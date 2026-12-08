@@ -31,6 +31,30 @@ final class PhotoLibraryService: ObservableObject {
         }.value
     }
 
+    func loadVideosBySize() async -> [MediaItem] {
+        await Task.detached(priority: .userInitiated) {
+            let assets = PhotoLibraryService.fetchAssets(for: .videos)
+            return assets
+                .map { MediaItem(asset: $0, sizeBytes: PhotoLibraryService.fileSize(of: $0)) }
+                .sorted { $0.sizeBytes > $1.sizeBytes }
+        }.value
+    }
+
+    func loadRecentPhotos(limit: Int = 200) async -> [MediaItem] {
+        await Task.detached(priority: .userInitiated) {
+            let options = PHFetchOptions()
+            options.sortDescriptors = [NSSortDescriptor(key: "creationDate", ascending: false)]
+            options.fetchLimit = limit
+            let result = PHAsset.fetchAssets(with: .image, options: options)
+            var items: [MediaItem] = []
+            items.reserveCapacity(result.count)
+            result.enumerateObjects { asset, _, _ in
+                items.append(MediaItem(asset: asset, sizeBytes: PhotoLibraryService.fileSize(of: asset)))
+            }
+            return items
+        }.value
+    }
+
     func delete(assets: [PHAsset]) async -> Bool {
         guard !assets.isEmpty else { return true }
         let array = assets as NSArray

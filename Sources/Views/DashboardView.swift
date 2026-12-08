@@ -2,6 +2,7 @@ import SwiftUI
 
 struct DashboardView: View {
     @EnvironmentObject private var library: PhotoLibraryService
+    @EnvironmentObject private var analyzer: DuplicateAnalyzerService
     let go: (AppTab) -> Void
 
     @State private var free: Int64? = Format.freeSpace()
@@ -54,12 +55,56 @@ struct DashboardView: View {
 
     private var actions: some View {
         VStack(spacing: 12) {
-            ActionButton(title: "Limpiar capturas", icon: "camera.viewfinder", color: .orange) {
-                go(.screenshots)
+            ActionButton(
+                title: "Duplicados y similares",
+                badge: analyzer.groups.isEmpty ? nil : "\(analyzer.groups.count)",
+                icon: "square.on.square",
+                color: .blue
+            ) {
+                go(.duplicates)
             }
-            ActionButton(title: "Modo swipe", icon: "hand.draw", color: .indigo) {
+
+            ActionButton(
+                title: "Comprimir videos",
+                badge: nil,
+                icon: "video",
+                color: .purple
+            ) {
+                go(.videos)
+            }
+
+            NavigationLink {
+                ScreenshotsView()
+            } label: {
+                ActionRowLabel(
+                    title: "Limpiar capturas",
+                    badge: library.screenshotCount > 0 ? "\(library.screenshotCount)" : nil,
+                    icon: "camera.viewfinder",
+                    color: .orange
+                )
+            }
+            .buttonStyle(.plain)
+
+            ActionButton(
+                title: "Modo swipe",
+                badge: nil,
+                icon: "hand.draw",
+                color: .indigo
+            ) {
                 go(.swipe)
             }
+
+            NavigationLink {
+                EditorHubView()
+            } label: {
+                ActionRowLabel(
+                    title: "Editor rápido",
+                    badge: nil,
+                    icon: "scissors",
+                    color: .teal
+                )
+            }
+            .buttonStyle(.plain)
         }
     }
 
@@ -113,25 +158,45 @@ private struct StatTile: View {
 
 private struct ActionButton: View {
     let title: String
+    let badge: String?
     let icon: String
     let color: Color
     let action: () -> Void
 
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 14) {
-                Image(systemName: icon)
-                    .font(.title3)
-                    .frame(width: 44, height: 44)
-                    .background(color.opacity(0.15), in: RoundedRectangle(cornerRadius: 12))
-                    .foregroundStyle(color)
-                Text(title).font(.headline)
-                Spacer()
-                Image(systemName: "chevron.right").foregroundStyle(.tertiary)
-            }
-            .padding()
-            .background(.background, in: RoundedRectangle(cornerRadius: 18))
+            ActionRowLabel(title: title, badge: badge, icon: icon, color: color)
         }
         .buttonStyle(.plain)
+    }
+}
+
+private struct ActionRowLabel: View {
+    let title: String
+    let badge: String?
+    let icon: String
+    let color: Color
+
+    var body: some View {
+        HStack(spacing: 14) {
+            Image(systemName: icon)
+                .font(.title3)
+                .frame(width: 44, height: 44)
+                .background(color.opacity(0.15), in: RoundedRectangle(cornerRadius: 12))
+                .foregroundStyle(color)
+            Text(title).font(.headline)
+            Spacer()
+            if let badge {
+                Text(badge)
+                    .font(.caption.bold())
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .background(Color(.tertiarySystemFill), in: Capsule())
+            }
+            Image(systemName: "chevron.right").foregroundStyle(.tertiary)
+        }
+        .padding()
+        .background(.background, in: RoundedRectangle(cornerRadius: 18))
     }
 }

@@ -2,9 +2,14 @@ import SwiftUI
 
 struct SettingsView: View {
     @EnvironmentObject private var library: PhotoLibraryService
+    @EnvironmentObject private var analyzer: DuplicateAnalyzerService
     @AppStorage("appTheme") private var themeRaw = AppTheme.system.rawValue
     @AppStorage("screenshotAgeDays") private var ageRaw = ScreenshotAge.months6.rawValue
+    @AppStorage("videoQuality") private var videoQualityRaw = VideoQuality.medium.rawValue
+    @AppStorage("videoAfterCompress") private var videoAfterRaw = VideoAfterCompressBehavior.ask.rawValue
     @AppStorage("skipDeleteConfirm") private var skipConfirm = false
+
+    @State private var cacheClearedAlert = false
 
     var body: some View {
         NavigationStack {
@@ -26,6 +31,19 @@ struct SettingsView: View {
                     }
                 }
 
+                Section("Videos") {
+                    Picker("Calidad al comprimir", selection: $videoQualityRaw) {
+                        ForEach(VideoQuality.allCases) { q in
+                            Text("\(q.title) (\(q.subtitle))").tag(q.rawValue)
+                        }
+                    }
+                    Picker("Al terminar", selection: $videoAfterRaw) {
+                        ForEach(VideoAfterCompressBehavior.allCases) { b in
+                            Text(b.title).tag(b.rawValue)
+                        }
+                    }
+                }
+
                 Section("Borrado") {
                     Toggle(
                         "Confirmar antes de borrar",
@@ -35,6 +53,13 @@ struct SettingsView: View {
                         if let url = URL(string: "photos-redirect://") {
                             UIApplication.shared.open(url)
                         }
+                    }
+                }
+
+                Section("Duplicados") {
+                    Button("Reiniciar caché de análisis", role: .destructive) {
+                        analyzer.clearCache()
+                        cacheClearedAlert = true
                     }
                 }
 
@@ -51,6 +76,11 @@ struct SettingsView: View {
                 }
             }
             .navigationTitle("Ajustes")
+            .alert("Caché borrada", isPresented: $cacheClearedAlert) {
+                Button("OK", role: .cancel) {}
+            } message: {
+                Text("El próximo análisis volverá a revisar toda tu galería.")
+            }
         }
     }
 }

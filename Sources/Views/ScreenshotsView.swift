@@ -19,29 +19,29 @@ struct ScreenshotsView: View {
     private var totalBytes: Int64 { items.reduce(0) { $0 + $1.sizeBytes } }
 
     var body: some View {
-        NavigationStack {
-            Group {
-                if loading {
-                    ProgressView("Buscando…")
-                } else if items.isEmpty {
-                    ContentUnavailableView(
-                        "Sin capturas",
-                        systemImage: "checkmark.circle",
-                        description: Text("No hay capturas con este filtro.")
-                    )
-                } else {
-                    ScrollView {
-                        LazyVGrid(columns: columns, spacing: 3) {
-                            ForEach(items) { item in
-                                cell(item)
-                            }
+        Group {
+            if loading {
+                ProgressView("Buscando…")
+            } else if items.isEmpty {
+                ContentUnavailableView(
+                    "Sin capturas",
+                    systemImage: "checkmark.circle",
+                    description: Text("No hay capturas con este filtro.")
+                )
+            } else {
+                ScrollView {
+                    LazyVGrid(columns: columns, spacing: 3) {
+                        ForEach(items) { item in
+                            cell(item)
                         }
                     }
                 }
             }
-            .navigationTitle("Capturas")
-            .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
+        }
+        .navigationTitle("Capturas")
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                HStack(spacing: 12) {
                     if !items.isEmpty {
                         Button(selected.count == items.count ? "Ninguna" : "Todas") {
                             if selected.count == items.count {
@@ -51,8 +51,6 @@ struct ScreenshotsView: View {
                             }
                         }
                     }
-                }
-                ToolbarItem(placement: .topBarTrailing) {
                     Menu {
                         Picker("Antigüedad", selection: $ageRaw) {
                             ForEach(ScreenshotAge.allCases) { option in
@@ -64,22 +62,22 @@ struct ScreenshotsView: View {
                     }
                 }
             }
-            .safeAreaInset(edge: .bottom) { bottomBar }
-            .task(id: "\(ageRaw)-\(library.hasAccess)") { await load() }
-            .sheet(item: $request) { req in
-                DeleteConfirmSheet(
-                    count: req.items.count,
-                    bytes: req.bytes,
-                    onConfirm: { remember in
-                        if remember { skipConfirm = true }
-                        request = nil
-                        Task { await perform(req.items) }
-                    },
-                    onCancel: { request = nil }
-                )
-            }
-            .resultAlert($resultText)
         }
+        .safeAreaInset(edge: .bottom) { bottomBar }
+        .task(id: "\(ageRaw)-\(library.hasAccess)") { await load() }
+        .sheet(item: $request) { req in
+            DeleteConfirmSheet(
+                count: req.items.count,
+                bytes: req.bytes,
+                onConfirm: { remember in
+                    if remember { skipConfirm = true }
+                    request = nil
+                    Task { await perform(req.items) }
+                },
+                onCancel: { request = nil }
+            )
+        }
+        .resultAlert($resultText)
     }
 
     private func cell(_ item: MediaItem) -> some View {

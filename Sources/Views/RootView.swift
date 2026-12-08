@@ -1,7 +1,7 @@
 import SwiftUI
 
 enum AppTab: Hashable {
-    case home, screenshots, swipe, settings
+    case home, duplicates, videos, swipe, settings
 }
 
 struct RootView: View {
@@ -14,9 +14,13 @@ struct RootView: View {
                 .tabItem { Label("Inicio", systemImage: "sparkles") }
                 .tag(AppTab.home)
 
-            ScreenshotsView()
-                .tabItem { Label("Capturas", systemImage: "camera.viewfinder") }
-                .tag(AppTab.screenshots)
+            DuplicatesView()
+                .tabItem { Label("Duplicados", systemImage: "square.on.square") }
+                .tag(AppTab.duplicates)
+
+            VideosView()
+                .tabItem { Label("Videos", systemImage: "video") }
+                .tag(AppTab.videos)
 
             SwipeReviewView()
                 .tabItem { Label("Swipe", systemImage: "hand.draw") }
