@@ -19,9 +19,10 @@ struct AssetThumbnail: View {
                 }
             } else {
                 ProgressView()
+                    .controlSize(.small)
             }
         }
-        .task(id: asset.localIdentifier) {
+        .task(id: "\(asset.localIdentifier)-\(Int(pixels))-\(fill)") {
             image = await ImageLoader.shared.load(asset, pixels: pixels, fill: fill)
         }
     }

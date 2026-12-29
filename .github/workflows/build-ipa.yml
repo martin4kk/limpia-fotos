@@ -1,5 +1,8 @@
 name: Build IPA
 
+permissions:
+  contents: write
+
 on:
   push:
     branches: [main]
@@ -40,3 +43,13 @@ jobs:
         with:
           name: LimpiaFotos-ipa
           path: LimpiaFotos.ipa
+
+      - name: Publicar IPA en Release latest
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view latest >/dev/null 2>&1; then
+            gh release upload latest LimpiaFotos.ipa --clobber
+          else
+            gh release create latest LimpiaFotos.ipa --title "Limpia Fotos v3.0" --notes "Compilación automática lista para instalar con Sideloadly."
+          fi

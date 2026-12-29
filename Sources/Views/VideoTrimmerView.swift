@@ -4,6 +4,7 @@ import SwiftUI
 struct VideoTrimmerView: View {
     @Environment(\.dismiss) private var dismiss
     @EnvironmentObject private var library: PhotoLibraryService
+    @EnvironmentObject private var history: CleaningHistoryService
     @AppStorage("videoAfterCompress") private var afterRaw = VideoAfterCompressBehavior.ask.rawValue
 
     let item: MediaItem
@@ -144,6 +145,12 @@ struct VideoTrimmerView: View {
                     onKeepBoth: { remember in
                         if remember { afterRaw = VideoAfterCompressBehavior.keepBoth.rawValue }
                         pendingResult = nil
+                        history.recordOptimization(
+                            category: "Recorte de video",
+                            count: 1,
+                            savedBytes: res.savedBytes,
+                            deletedOriginal: false
+                        )
                         onFinished()
                         dismiss()
                     }
@@ -221,6 +228,12 @@ struct VideoTrimmerView: View {
             case .deleteOriginal:
                 await finishAndDeleteOriginal(res)
             case .keepBoth:
+                history.recordOptimization(
+                    category: "Recorte de video",
+                    count: 1,
+                    savedBytes: res.savedBytes,
+                    deletedOriginal: false
+                )
                 resultText = "Recorte guardado (\(Format.bytes(res.outputBytes)))."
             }
         } catch {
@@ -231,6 +244,12 @@ struct VideoTrimmerView: View {
 
     private func finishAndDeleteOriginal(_ res: VideoOperationResult) async {
         let ok = await library.delete(assets: [res.originalItem.asset])
+        history.recordOptimization(
+            category: "Recorte de video",
+            count: 1,
+            savedBytes: res.savedBytes,
+            deletedOriginal: ok
+        )
         if ok {
             resultText = "Ganaste \(Format.bytes(res.savedBytes)). Vaciá “Eliminados recientemente” en Fotos para liberar iCloud."
         } else {

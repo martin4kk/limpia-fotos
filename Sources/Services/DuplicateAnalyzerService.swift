@@ -9,6 +9,7 @@ private struct CachedPhotoMetrics: Codable {
     let pixelWidth: Int
     let pixelHeight: Int
     let sharpness: Float
+    let brightness: Float
     let faceScore: Float
     let hasFaces: Bool
     let featurePrintData: Data?
@@ -21,17 +22,23 @@ final class DuplicateAnalyzerService: ObservableObject {
     @Published var totalCount = 0
     @Published var statusLabel = ""
     @Published var groups: [DuplicateGroup] = []
+    @Published var badPhotos: [ScoredPhoto] = []
+    @Published var lastScanDate: Date?
 
     private var scanTask: Task<Void, Never>?
 
     nonisolated private static var cacheURL: URL {
         let base = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
             ?? FileManager.default.temporaryDirectory
-        return base.appendingPathComponent("limpiafotos-analysis-v1.json")
+        return base.appendingPathComponent("limpiafotos-analysis-v2.json")
     }
 
     var totalPotentialSavedBytes: Int64 {
         groups.reduce(0) { $0 + $1.potentialSavedBytes }
+    }
+
+    var totalBadPhotosBytes: Int64 {
+        badPhotos.reduce(0) { $0 + $1.item.sizeBytes }
     }
 
     func cancel() {
@@ -43,8 +50,10 @@ final class DuplicateAnalyzerService: ObservableObject {
     func clearCache() {
         try? FileManager.default.removeItem(at: Self.cacheURL)
         groups = []
+        badPhotos = []
         scannedCount = 0
         totalCount = 0
+        lastScanDate = nil
     }
 
     func startScan() {
@@ -67,6 +76,7 @@ final class DuplicateAnalyzerService: ObservableObject {
             let best = remaining.max(by: { $0.totalScore < $1.totalScore })?.id ?? remaining[0].id
             return DuplicateGroup(id: group.id, kind: group.kind, items: remaining, bestId: best)
         }
+        badPhotos.removeAll { ids.contains($0.id) }
     }
 
     private func performScan() async {
@@ -77,6 +87,7 @@ final class DuplicateAnalyzerService: ObservableObject {
         totalCount = assets.count
         guard !assets.isEmpty else {
             groups = []
+            badPhotos = []
             statusLabel = ""
             return
         }
@@ -108,7 +119,7 @@ final class DuplicateAnalyzerService: ObservableObject {
                 dirtyCount += 1
             }
 
-            if index % 25 == 0 || index == assets.count - 1 {
+            if index % 20 == 0 || index == assets.count - 1 {
                 scannedCount = index + 1
                 statusLabel = "Analizando \(index + 1) de \(assets.count)…"
                 if dirtyCount >= 150 {
@@ -126,15 +137,19 @@ final class DuplicateAnalyzerService: ObservableObject {
         }
 
         if Task.isCancelled { return }
-        statusLabel = "Agrupando duplicados y similares…"
+        statusLabel = "Detectando duplicados, ráfagas y fotos borrosas…"
 
         let finalMetrics = metricsMap
-        let resultGroups = await Task.detached(priority: .userInitiated) {
-            await Self.buildGroups(assets: assets, metrics: finalMetrics)
+        let (resultGroups, detectedBad) = await Task.detached(priority: .userInitiated) {
+            let grp = await Self.buildGroups(assets: assets, metrics: finalMetrics)
+            let bad = Self.detectBadPhotos(assets: assets, metrics: finalMetrics)
+            return (grp, bad)
         }.value
 
         if !Task.isCancelled {
             groups = resultGroups
+            badPhotos = detectedBad
+            lastScanDate = Date()
             statusLabel = ""
         }
     }
@@ -166,14 +181,15 @@ final class DuplicateAnalyzerService: ObservableObject {
                 sizeBytes: size,
                 pixelWidth: asset.pixelWidth,
                 pixelHeight: asset.pixelHeight,
-                sharpness: 0,
+                sharpness: 50,
+                brightness: 0.5,
                 faceScore: 0,
                 hasFaces: false,
                 featurePrintData: nil
             )
         }
 
-        let sharpness = computeSharpness(cgImage)
+        let (sharpness, brightness) = computeImageQuality(cgImage)
         let (faceScore, hasFaces, featureData) = runVisionRequests(cgImage: cgImage)
 
         return CachedPhotoMetrics(
@@ -182,6 +198,7 @@ final class DuplicateAnalyzerService: ObservableObject {
             pixelWidth: asset.pixelWidth,
             pixelHeight: asset.pixelHeight,
             sharpness: sharpness,
+            brightness: brightness,
             faceScore: faceScore,
             hasFaces: hasFaces,
             featurePrintData: featureData
@@ -240,10 +257,10 @@ final class DuplicateAnalyzerService: ObservableObject {
         return (faceScore, hasFaces, featureData)
     }
 
-    nonisolated private static func computeSharpness(_ cgImage: CGImage) -> Float {
+    nonisolated private static func computeImageQuality(_ cgImage: CGImage) -> (Float, Float) {
         let w = min(cgImage.width, 160)
         let h = min(cgImage.height, 160)
-        guard w > 4, h > 4 else { return 0 }
+        guard w > 4, h > 4 else { return (0, 0.5) }
 
         var pixels = [UInt8](repeating: 0, count: w * h)
         let colorSpace = CGColorSpaceCreateDeviceGray()
@@ -256,13 +273,19 @@ final class DuplicateAnalyzerService: ObservableObject {
             space: colorSpace,
             bitmapInfo: CGImageAlphaInfo.none.rawValue
         ) else {
-            return 0
+            return (0, 0.5)
         }
 
         ctx.draw(cgImage, in: CGRect(x: 0, y: 0, width: w, height: h))
 
-        var sum: Double = 0
-        var count: Double = 0
+        var lapSum: Double = 0
+        var lapCount: Double = 0
+        var lumSum: Double = 0
+
+        for i in 0..<(w * h) {
+            lumSum += Double(pixels[i])
+        }
+
         for y in 1..<(h - 1) {
             let row = y * w
             for x in 1..<(w - 1) {
@@ -274,11 +297,52 @@ final class DuplicateAnalyzerService: ObservableObject {
                     - Int(pixels[row - w + x])
                     - Int(pixels[row + w + x])
                 )
-                sum += Double(lap * lap)
-                count += 1
+                lapSum += Double(lap * lap)
+                lapCount += 1
             }
         }
-        return count > 0 ? Float(sum / count) : 0
+
+        let sharpness = lapCount > 0 ? Float(lapSum / lapCount) : 0
+        let brightness = Float(lumSum / Double(max(1, w * h * 255)))
+        return (sharpness, brightness)
+    }
+
+    nonisolated private static func detectBadPhotos(
+        assets: [PHAsset],
+        metrics: [String: CachedPhotoMetrics]
+    ) -> [ScoredPhoto] {
+        var flagged: [ScoredPhoto] = []
+
+        for asset in assets where !asset.isFavorite {
+            guard let m = metrics[asset.localIdentifier],
+                  m.pixelWidth >= 500,
+                  m.pixelHeight >= 500 else { continue }
+
+            var reason: BadPhotoReason?
+            if m.brightness < 0.085 && m.sharpness < 90 {
+                reason = .tooDark
+            } else if m.brightness > 0.955 && m.sharpness < 90 {
+                reason = .overexposed
+            } else if m.sharpness > 0 && m.sharpness < 36 {
+                reason = .blurry
+            }
+
+            if let reason {
+                flagged.append(
+                    ScoredPhoto(
+                        item: MediaItem(asset: asset, sizeBytes: m.sizeBytes),
+                        sharpness: m.sharpness,
+                        brightness: m.brightness,
+                        faceScore: m.faceScore,
+                        hasFaces: m.hasFaces,
+                        totalScore: m.sharpness,
+                        badReason: reason
+                    )
+                )
+            }
+        }
+
+        return flagged.sorted { $0.sharpness < $1.sharpness }
     }
 
     nonisolated private static func buildGroups(
@@ -288,7 +352,7 @@ final class DuplicateAnalyzerService: ObservableObject {
         var result: [DuplicateGroup] = []
         var usedIds = Set<String>()
 
-        // 1) Duplicados exactos: pre-filtro por (ancho, alto, tamaño) + SHA256 real
+        // 1) Duplicados exactos (dimensiones + tamaño + SHA256)
         var sizeBuckets: [String: [PHAsset]] = [:]
         for asset in assets {
             guard let m = metrics[asset.localIdentifier], m.sizeBytes > 0 else { continue }
@@ -311,8 +375,11 @@ final class DuplicateAnalyzerService: ObservableObject {
             }
         }
 
-        // 2) Fotos similares: ventana temporal sobre feature prints de Vision
-        let remaining = assets.filter { !usedIds.contains($0.localIdentifier) }
+        // 2) Ráfagas y similares (ordenados cronológicamente para ventana temporal precisa)
+        let remaining = assets
+            .filter { !usedIds.contains($0.localIdentifier) }
+            .sorted { ($0.creationDate ?? .distantPast) < ($1.creationDate ?? .distantPast) }
+
         var prints: [String: VNFeaturePrintObservation] = [:]
         for asset in remaining {
             if let data = metrics[asset.localIdentifier]?.featurePrintData,
@@ -339,7 +406,7 @@ final class DuplicateAnalyzerService: ObservableObject {
 
         let maxWindow = 30
         let maxTimeGap: TimeInterval = 24 * 3600
-        let similarityThreshold: Float = 0.55
+        let similarityThreshold: Float = 0.54
 
         for i in 0..<count {
             let assetA = remaining[i]
@@ -372,10 +439,20 @@ final class DuplicateAnalyzerService: ObservableObject {
         for (_, cluster) in clusters where cluster.count >= 2 {
             let scored = scoreGroup(assets: cluster, metrics: metrics)
             let bestId = scored.max(by: { $0.totalScore < $1.totalScore })?.id ?? scored[0].id
+
+            let dates = cluster.compactMap(\.creationDate).sorted()
+            let isBurst: Bool
+            if let first = dates.first, let last = dates.last {
+                let avgGap = last.timeIntervalSince(first) / Double(max(1, cluster.count - 1))
+                isBurst = avgGap <= 3.0
+            } else {
+                isBurst = false
+            }
+
             result.append(
                 DuplicateGroup(
-                    id: "sim-\(bestId)",
-                    kind: .similar,
+                    id: "\(isBurst ? "burst" : "sim")-\(bestId)",
+                    kind: isBurst ? .burst : .similar,
                     items: scored,
                     bestId: bestId
                 )
@@ -396,24 +473,28 @@ final class DuplicateAnalyzerService: ObservableObject {
         return assets.map { asset in
             let m = metrics[asset.localIdentifier]
             let sharp = m?.sharpness ?? 0
+            let bright = m?.brightness ?? 0.5
             let face = m?.faceScore ?? 0
             let hasFaces = m?.hasFaces ?? false
             let sharpNorm = sharp / maxSharp
             let resNorm = Float(asset.pixelWidth * asset.pixelHeight) / maxPixels
+            let favBonus: Float = asset.isFavorite ? 0.50 : 0.0
 
-            let total: Float
+            let baseScore: Float
             if groupHasFaces {
-                total = (hasFaces ? face : 0) * 0.60 + sharpNorm * 0.30 + resNorm * 0.10
+                baseScore = (hasFaces ? face : 0) * 0.55 + sharpNorm * 0.35 + resNorm * 0.10
             } else {
-                total = sharpNorm * 0.80 + resNorm * 0.20
+                baseScore = sharpNorm * 0.80 + resNorm * 0.20
             }
 
             return ScoredPhoto(
                 item: MediaItem(asset: asset, sizeBytes: m?.sizeBytes ?? 0),
                 sharpness: sharp,
+                brightness: bright,
                 faceScore: face,
                 hasFaces: hasFaces,
-                totalScore: total
+                totalScore: baseScore + favBonus,
+                badReason: nil
             )
         }
         .sorted { $0.totalScore > $1.totalScore }

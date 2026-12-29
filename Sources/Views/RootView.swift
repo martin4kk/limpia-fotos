@@ -11,15 +11,15 @@ struct RootView: View {
     var body: some View {
         TabView(selection: $tab) {
             DashboardView(go: { tab = $0 })
-                .tabItem { Label("Inicio", systemImage: "sparkles") }
+                .tabItem { Label("Espacio", systemImage: "sparkles") }
                 .tag(AppTab.home)
 
             DuplicatesView()
-                .tabItem { Label("Duplicados", systemImage: "square.on.square") }
+                .tabItem { Label("IA Limpieza", systemImage: "square.on.square") }
                 .tag(AppTab.duplicates)
 
             VideosView()
-                .tabItem { Label("Videos", systemImage: "video") }
+                .tabItem { Label("Videos", systemImage: "film.stack") }
                 .tag(AppTab.videos)
 
             SwipeReviewView()

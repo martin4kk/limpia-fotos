@@ -1,4 +1,5 @@
 import AVFoundation
+import CoreLocation
 import Photos
 import UIKit
 
@@ -30,6 +31,16 @@ struct VideoOperationResult: Identifiable {
     let savedAssetId: String?
 
     var savedBytes: Int64 { max(0, originalBytes - outputBytes) }
+}
+
+struct BatchVideoResult: Identifiable {
+    let id = UUID()
+    let successes: [VideoOperationResult]
+    let skippedCount: Int
+
+    var totalOriginalBytes: Int64 { successes.reduce(0) { $0 + $1.originalBytes } }
+    var totalOutputBytes: Int64 { successes.reduce(0) { $0 + $1.outputBytes } }
+    var totalSavedBytes: Int64 { successes.reduce(0) { $0 + $1.savedBytes } }
 }
 
 final class VideoProcessingService {
@@ -85,7 +96,12 @@ final class VideoProcessingService {
             throw VideoCompressionError.notSmaller
         }
 
-        let savedId = try await saveVideoToLibrary(url: outputURL, creationDate: item.asset.creationDate)
+        let savedId = try await saveVideoToLibrary(
+            url: outputURL,
+            creationDate: item.asset.creationDate,
+            location: item.asset.location,
+            isFavorite: item.asset.isFavorite
+        )
         try? FileManager.default.removeItem(at: outputURL)
 
         return VideoOperationResult(
@@ -94,6 +110,31 @@ final class VideoProcessingService {
             outputBytes: outputBytes,
             savedAssetId: savedId
         )
+    }
+
+    func compressBatch(
+        items: [MediaItem],
+        quality: VideoQuality,
+        onItemProgress: @escaping @Sendable (Int, Int, Double) -> Void
+    ) async -> BatchVideoResult {
+        var successes: [VideoOperationResult] = []
+        var skipped = 0
+        let total = items.count
+
+        for (index, item) in items.enumerated() {
+            if Task.isCancelled { break }
+            onItemProgress(index + 1, total, 0)
+            do {
+                let res = try await compress(item: item, quality: quality) { p in
+                    onItemProgress(index + 1, total, p)
+                }
+                successes.append(res)
+            } catch {
+                skipped += 1
+            }
+        }
+
+        return BatchVideoResult(successes: successes, skippedCount: skipped)
     }
 
     func trim(
@@ -129,7 +170,12 @@ final class VideoProcessingService {
 
         let attrs = try FileManager.default.attributesOfItem(atPath: outputURL.path)
         let outputBytes = (attrs[.size] as? NSNumber)?.int64Value ?? 0
-        let savedId = try await saveVideoToLibrary(url: outputURL, creationDate: item.asset.creationDate)
+        let savedId = try await saveVideoToLibrary(
+            url: outputURL,
+            creationDate: item.asset.creationDate,
+            location: item.asset.location,
+            isFavorite: item.asset.isFavorite
+        )
         try? FileManager.default.removeItem(at: outputURL)
 
         return VideoOperationResult(
@@ -172,7 +218,7 @@ final class VideoProcessingService {
         let poller = Task {
             while !Task.isCancelled {
                 onProgress(Double(session.progress))
-                try? await Task.sleep(nanoseconds: 150_000_000)
+                try? await Task.sleep(nanoseconds: 140_000_000)
             }
         }
         defer { poller.cancel() }
@@ -192,11 +238,18 @@ final class VideoProcessingService {
         }
     }
 
-    private func saveVideoToLibrary(url: URL, creationDate: Date?) async throws -> String? {
+    private func saveVideoToLibrary(
+        url: URL,
+        creationDate: Date?,
+        location: CLLocation?,
+        isFavorite: Bool
+    ) async throws -> String? {
         var placeholderId: String?
         try await PHPhotoLibrary.shared().performChanges {
             let req = PHAssetChangeRequest.creationRequestForAssetFromVideo(atFileURL: url)
             req?.creationDate = creationDate
+            req?.location = location
+            req?.isFavorite = isFavorite
             placeholderId = req?.placeholderForCreatedAsset?.localIdentifier
         }
         return placeholderId
