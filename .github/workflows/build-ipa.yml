@@ -10,12 +10,12 @@ on:
 
 jobs:
   build:
-    runs-on: macos-15
+    runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@v4
 
       - name: Instalar XcodeGen
-        run: brew install xcodegen
+        run: which xcodegen || brew install xcodegen
 
       - name: Generar proyecto Xcode
         run: xcodegen generate
@@ -51,5 +51,5 @@ jobs:
           if gh release view latest >/dev/null 2>&1; then
             gh release upload latest LimpiaFotos.ipa --clobber
           else
-            gh release create latest LimpiaFotos.ipa --title "Limpia Fotos v3.0" --notes "Compilación automática lista para instalar con Sideloadly."
+            gh release create latest LimpiaFotos.ipa --title "Limpia Fotos v4.0" --notes "Compilación automática lista para SideStore y Sideloadly."
           fi
