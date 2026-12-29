@@ -6,8 +6,8 @@ options:
 settings:
   base:
     SWIFT_VERSION: "5.0"
-    MARKETING_VERSION: "3.0"
-    CURRENT_PROJECT_VERSION: "3"
+    MARKETING_VERSION: "4.0"
+    CURRENT_PROJECT_VERSION: "4"
 targets:
   LimpiaFotos:
     type: application
@@ -22,8 +22,15 @@ targets:
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait
         ITSAppUsesNonExemptEncryption: false
-        NSPhotoLibraryUsageDescription: Para analizar el espacio, encontrar duplicados, fotos borrosas, capturas, Live Photos y videos pesados.
-        NSPhotoLibraryAddUsageDescription: Para guardar fotos optimizadas, Live Photos convertidas y videos comprimidos o recortados en tu galería.
+        NSPhotoLibraryUsageDescription: Para analizar el espacio, limpiar en modo automático y optimizar duplicados, fotos borrosas, capturas, Live Photos y videos pesados.
+        NSPhotoLibraryAddUsageDescription: Para guardar fotos optimizadas, Live Photos convertidas y videos comprimidos o recortados en segundo plano.
+        UIBackgroundModes:
+          - processing
+          - fetch
+        BGTaskSchedulerPermittedIdentifiers:
+          - com.martin.limpiafotos.autoclean
+        LSApplicationQueriesSchemes:
+          - sidestore
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.martin.limpiafotos

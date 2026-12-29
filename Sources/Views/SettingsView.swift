@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 struct SettingsView: View {
     @EnvironmentObject private var library: PhotoLibraryService
@@ -52,14 +53,26 @@ struct SettingsView: View {
                         )
                     )
 
-                    Button("Acabo de renovar en Sideloadly") {
+                    Button("Acabo de renovar certificado") {
                         certReminder.markRenewedToday()
                         infoAlertText = "Contador reiniciado a 7 días completos."
                     }
+
+                    Button("Agregar repositorio oficial en SideStore") {
+                        let sourceURL = "https://raw.githubusercontent.com/martin4kk/limpia-fotos/main/sidestore-source.json"
+                        if let deepLink = URL(string: "sidestore://source?url=\(sourceURL)") {
+                            UIApplication.shared.open(deepLink, options: [:]) { opened in
+                                if !opened {
+                                    UIPasteboard.general.string = sourceURL
+                                    infoAlertText = "Enlace copiado al portapapeles. Pegalo en SideStore → Sources (+)."
+                                }
+                            }
+                        }
+                    }
                 } header: {
-                    Text("Certificado de iPhone (Sideloadly)")
+                    Text("Certificado de 7 días (SideStore / Sideloadly)")
                 } footer: {
-                    Text("Las cuentas gratuitas de Apple duran 7 días. Con Sideloadly Daemon activo en tu PC y Wi-Fi o cable, se renueva solo sin reinstalar.")
+                    Text("Con SideStore instalado en el iPhone, tus apps se renuevan solas por Wi-Fi sin necesidad de usar la PC.")
                 }
 
                 Section("Resumen de espacio recuperado") {
@@ -134,6 +147,11 @@ struct SettingsView: View {
                         infoAlertText = "Las fotos marcadas como conservadas volverán a aparecer en Swipe."
                     }
 
+                    Button("Restablecer registro de archivos ya optimizados") {
+                        OptimizedAssetsRegistry.shared.reset()
+                        infoAlertText = "El Piloto Automático volverá a evaluar todos los archivos."
+                    }
+
                     Button("Reiniciar caché de IA y duplicados", role: .destructive) {
                         analyzer.clearCache()
                         infoAlertText = "Caché reiniciada. El próximo escaneo analizará toda la galería."
@@ -158,7 +176,8 @@ struct SettingsView: View {
                 }
 
                 Section {
-                    LabeledContent("Versión", value: "Limpia Fotos 3.0")
+                    LabeledContent("Versión", value: "Limpia Fotos 4.0")
+                    LabeledContent("Segundo plano y Atajos", value: "Activos")
                     LabeledContent("Privacidad", value: "100% procesamiento local")
                 }
             }

@@ -11,6 +11,8 @@ struct CleaningLogEntry: Identifiable, Codable {
 
 @MainActor
 final class CleaningHistoryService: ObservableObject {
+    static let shared = CleaningHistoryService()
+
     @Published private(set) var totalBytesFreed: Int64 = 0
     @Published private(set) var totalItemsCleaned: Int = 0
     @Published private(set) var totalOptimizations: Int = 0

@@ -1,0 +1,28 @@
+{
+  "name": "Limpia Fotos Oficial",
+  "identifier": "com.martin.limpiafotos.source",
+  "subtitle": "Limpiador inteligente de fotos, videos y espacio con Piloto Automático",
+  "description": "Repositorio oficial de Limpia Fotos para instalar y actualizar directamente desde SideStore sin usar PC.",
+  "iconURL": "https://raw.githubusercontent.com/martin4kk/limpia-fotos/main/Sources/Resources/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png",
+  "apps": [
+    {
+      "name": "Limpia Fotos",
+      "bundleIdentifier": "com.martin.limpiafotos",
+      "developerName": "Martin",
+      "subtitle": "Limpieza inteligente, compresión en segundo plano y Piloto Automático",
+      "localizedDescription": "Administrador completo de espacio para iPhone: Piloto Automático en segundo plano, compresión de videos y fotos HEIC por lote, conversión de Live Photos a fotos fijas, detector IA de duplicados, ráfagas y fotos borrosas, limpieza por meses y modo Swipe.",
+      "iconURL": "https://raw.githubusercontent.com/martin4kk/limpia-fotos/main/Sources/Resources/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png",
+      "tintColor": "#565AE6",
+      "versions": [
+        {
+          "version": "4.0",
+          "buildVersion": "4",
+          "date": "2026-12-28",
+          "downloadURL": "https://github.com/martin4kk/limpia-fotos/releases/download/latest/LimpiaFotos.ipa",
+          "localizedDescription": "Versión 4.0: Nuevo Piloto Automático, trabajo continuo en segundo plano al minimizar la app, notificaciones al finalizar e integración con Atajos (Shortcuts) de iOS y SideStore.",
+          "minOSVersion": "17.0"
+        }
+      ]
+    }
+  ]
+}

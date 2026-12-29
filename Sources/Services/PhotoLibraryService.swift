@@ -44,6 +44,8 @@ private final class AssetSizeCache: @unchecked Sendable {
 
 @MainActor
 final class PhotoLibraryService: ObservableObject {
+    static let shared = PhotoLibraryService()
+
     @Published var status: PHAuthorizationStatus = PHPhotoLibrary.authorizationStatus(for: .readWrite)
     @Published var photoCount = 0
     @Published var videoCount = 0

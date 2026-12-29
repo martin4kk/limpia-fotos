@@ -2,18 +2,13 @@ import SwiftUI
 
 struct LivePhotosView: View {
     @EnvironmentObject private var library: PhotoLibraryService
-    @EnvironmentObject private var history: CleaningHistoryService
+    @EnvironmentObject private var bgJobs: BackgroundJobService
 
     @State private var items: [MediaItem] = []
     @State private var selected = Set<String>()
     @State private var loading = false
-    @State private var converting = false
-    @State private var currentIndex = 0
-    @State private var totalToConvert = 0
     @State private var previewItem: MediaItem?
     @State private var deleteOriginals = true
-    @State private var resultText: String?
-    @State private var errorText: String?
 
     private let columns = Array(repeating: GridItem(.flexible(), spacing: 4), count: 3)
 
@@ -62,24 +57,19 @@ struct LivePhotosView: View {
                             selected = Set(items.map(\.id))
                         }
                     }
-                    .disabled(converting)
+                    .disabled(bgJobs.isRunning)
                 }
             }
         }
         .safeAreaInset(edge: .bottom) { bottomBar }
-        .overlay { convertingOverlay }
         .task { await load() }
+        .onChange(of: bgJobs.isRunning) { _, running in
+            if !running {
+                Task { await load() }
+            }
+        }
         .sheet(item: $previewItem) { item in
             MediaPreviewSheet(item: item)
-        }
-        .resultAlert($resultText)
-        .alert(
-            "Atención",
-            isPresented: Binding(get: { errorText != nil }, set: { if !$0 { errorText = nil } })
-        ) {
-            Button("OK", role: .cancel) {}
-        } message: {
-            Text(errorText ?? "")
         }
     }
 
@@ -157,13 +147,15 @@ struct LivePhotosView: View {
 
     @ViewBuilder
     private var bottomBar: some View {
-        if !selected.isEmpty && !converting {
+        if !selected.isEmpty && !bgJobs.isRunning {
             VStack {
                 Button {
-                    Task { await convertSelected() }
+                    let targets = selectedItems
+                    selected.removeAll()
+                    bgJobs.startLivePhotosBatch(items: targets, deleteOriginals: deleteOriginals)
                 } label: {
                     Label(
-                        "Convertir \(selected.count) a foto fija · ~\(Format.bytes(estimatedSavings))",
+                        "Convertir \(selected.count) en 2º plano · ~\(Format.bytes(estimatedSavings))",
                         systemImage: "livephoto.slash"
                     )
                     .frame(maxWidth: .infinity)
@@ -177,75 +169,11 @@ struct LivePhotosView: View {
         }
     }
 
-    @ViewBuilder
-    private var convertingOverlay: some View {
-        if converting {
-            ZStack {
-                Color.black.opacity(0.35).ignoresSafeArea()
-                VStack(spacing: 12) {
-                    ProgressView(
-                        value: totalToConvert > 0 ? Double(currentIndex) / Double(totalToConvert) : 0
-                    )
-                    .progressViewStyle(.linear)
-                    .frame(width: 220)
-                    Text("Convirtiendo \(currentIndex) de \(totalToConvert)…")
-                        .font(.headline)
-                }
-                .padding(24)
-                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 20))
-            }
-        }
-    }
-
     private func load() async {
         guard library.hasAccess else { return }
         loading = true
         items = await library.loadLivePhotosBySize()
         selected = []
         loading = false
-    }
-
-    private func convertSelected() async {
-        let targets = selectedItems
-        guard !targets.isEmpty else { return }
-        converting = true
-        totalToConvert = targets.count
-        currentIndex = 0
-
-        var results: [VideoOperationResult] = []
-        for (idx, item) in targets.enumerated() {
-            currentIndex = idx + 1
-            if let res = try? await library.convertLivePhotoToStill(item: item) {
-                results.append(res)
-            }
-        }
-
-        if results.isEmpty {
-            converting = false
-            errorText = "No se pudieron convertir las Live Photos seleccionadas."
-            return
-        }
-
-        let totalSaved = results.reduce(Int64(0)) { $0 + $1.savedBytes }
-        var deletedOk = false
-        if deleteOriginals {
-            deletedOk = await library.delete(assets: results.map(\.originalItem.asset))
-        }
-
-        history.recordOptimization(
-            category: "Live Photos a fijas",
-            count: results.count,
-            savedBytes: totalSaved,
-            deletedOriginal: deletedOk
-        )
-
-        converting = false
-        await load()
-
-        if deletedOk {
-            resultText = "Convertiste \(results.count) Live Photos y ganaste \(Format.bytes(totalSaved)). Vaciá “Eliminados recientemente” en Fotos."
-        } else {
-            resultText = "Se guardaron \(results.count) fotos fijas en tu galería."
-        }
     }
 }

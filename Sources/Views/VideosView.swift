@@ -11,6 +11,7 @@ private enum VideoSortOption: String, CaseIterable, Identifiable {
 struct VideosView: View {
     @EnvironmentObject private var library: PhotoLibraryService
     @EnvironmentObject private var history: CleaningHistoryService
+    @EnvironmentObject private var bgJobs: BackgroundJobService
     @AppStorage("videoQuality") private var qualityRaw = VideoQuality.medium.rawValue
     @AppStorage("videoAfterCompress") private var afterRaw = VideoAfterCompressBehavior.ask.rawValue
 
@@ -18,15 +19,8 @@ struct VideosView: View {
     @State private var sortOption: VideoSortOption = .largest
     @State private var batchSelected = Set<String>()
     @State private var loading = false
-    @State private var isProcessing = false
-    @State private var batchStatusText = ""
-    @State private var progress: Double = 0
-    @State private var pendingResult: VideoOperationResult?
-    @State private var pendingBatchResult: BatchVideoResult?
     @State private var trimTarget: MediaItem?
     @State private var previewTarget: MediaItem?
-    @State private var resultText: String?
-    @State private var errorText: String?
 
     private var quality: VideoQuality { VideoQuality(rawValue: qualityRaw) ?? .medium }
     private var afterBehavior: VideoAfterCompressBehavior {
@@ -111,7 +105,7 @@ struct VideosView: View {
                                     batchSelected.removeAll()
                                 }
                             }
-                            .disabled(isProcessing)
+                            .disabled(bgJobs.isRunning)
 
                             Menu {
                                 Picker("Ordenar", selection: $sortOption) {
@@ -128,70 +122,19 @@ struct VideosView: View {
             }
             .safeAreaInset(edge: .bottom) { batchBottomBar }
             .task(id: library.hasAccess) { await load() }
+            .onChange(of: bgJobs.isRunning) { _, running in
+                if !running {
+                    Task { await load() }
+                }
+            }
             .refreshable { await load() }
-            .overlay { compressingOverlay }
             .sheet(item: $previewTarget) { item in
                 MediaPreviewSheet(item: item)
-            }
-            .sheet(item: $pendingResult) { res in
-                AfterVideoOperationSheet(
-                    title: "Video comprimido",
-                    result: res,
-                    onDeleteOriginal: { remember in
-                        if remember { afterRaw = VideoAfterCompressBehavior.deleteOriginal.rawValue }
-                        pendingResult = nil
-                        Task { await deleteOriginal(res) }
-                    },
-                    onKeepBoth: { remember in
-                        if remember { afterRaw = VideoAfterCompressBehavior.keepBoth.rawValue }
-                        pendingResult = nil
-                        history.recordOptimization(
-                            category: "Video comprimido",
-                            count: 1,
-                            savedBytes: res.savedBytes,
-                            deletedOriginal: false
-                        )
-                        resultText = "Copia comprimida guardada (\(Format.bytes(res.outputBytes)))."
-                        Task { await load() }
-                    }
-                )
-            }
-            .sheet(item: $pendingBatchResult) { batch in
-                AfterBatchVideoSheet(
-                    batch: batch,
-                    onDeleteOriginals: {
-                        pendingBatchResult = nil
-                        Task { await deleteBatchOriginals(batch) }
-                    },
-                    onKeepBoth: {
-                        pendingBatchResult = nil
-                        history.recordOptimization(
-                            category: "Lote de videos",
-                            count: batch.successes.count,
-                            savedBytes: batch.totalSavedBytes,
-                            deletedOriginal: false
-                        )
-                        resultText = "Se guardaron \(batch.successes.count) videos comprimidos."
-                        Task { await load() }
-                    }
-                )
             }
             .sheet(item: $trimTarget) { item in
                 VideoTrimmerView(item: item) {
                     Task { await load() }
                 }
-            }
-            .resultAlert($resultText)
-            .alert(
-                "No se pudo comprimir",
-                isPresented: Binding(
-                    get: { errorText != nil },
-                    set: { if !$0 { errorText = nil } }
-                )
-            ) {
-                Button("OK", role: .cancel) {}
-            } message: {
-                Text(errorText ?? "")
             }
         }
     }
@@ -260,16 +203,20 @@ struct VideosView: View {
                         .frame(width: 32, height: 32)
                 }
                 .buttonStyle(.bordered)
-                .disabled(isProcessing)
+                .disabled(bgJobs.isRunning)
 
                 Button {
-                    Task { await compress(item) }
+                    bgJobs.startSingleVideoCompress(
+                        item: item,
+                        quality: quality,
+                        afterBehavior: afterBehavior
+                    )
                 } label: {
                     Image(systemName: "arrow.down.right.and.arrow.up.left")
                         .frame(width: 32, height: 32)
                 }
                 .buttonStyle(.borderedProminent)
-                .disabled(isProcessing)
+                .disabled(bgJobs.isRunning)
             }
         }
         .padding(.vertical, 3)
@@ -277,13 +224,19 @@ struct VideosView: View {
 
     @ViewBuilder
     private var batchBottomBar: some View {
-        if !batchSelected.isEmpty && !isProcessing {
+        if !batchSelected.isEmpty && !bgJobs.isRunning {
             VStack {
                 Button {
-                    Task { await runBatchCompression() }
+                    let targets = selectedBatchItems
+                    batchSelected.removeAll()
+                    bgJobs.startVideoBatch(
+                        items: targets,
+                        quality: quality,
+                        afterBehavior: afterBehavior
+                    )
                 } label: {
                     Label(
-                        "Comprimir \(batchSelected.count) en lote · ahorrás ~\(Format.bytes(batchEstimatedSavings))",
+                        "Comprimir \(batchSelected.count) en 2º plano · ~\(Format.bytes(batchEstimatedSavings))",
                         systemImage: "bolt.fill"
                     )
                     .frame(maxWidth: .infinity)
@@ -291,27 +244,10 @@ struct VideosView: View {
                 .buttonStyle(.borderedProminent)
                 .controlSize(.large)
             }
-            .padding()
+            .padding(.horizontal)
+            .padding(.top, 10)
+            .padding(.bottom, 64)
             .background(.ultraThinMaterial)
-        }
-    }
-
-    @ViewBuilder
-    private var compressingOverlay: some View {
-        if isProcessing {
-            ZStack {
-                Color.black.opacity(0.35).ignoresSafeArea()
-                VStack(spacing: 14) {
-                    ProgressView(value: progress)
-                        .progressViewStyle(.linear)
-                        .frame(width: 230)
-                    Text(batchStatusText.isEmpty ? "Comprimiendo… \(Int((progress * 100).rounded()))%" : batchStatusText)
-                        .font(.headline)
-                        .multilineTextAlignment(.center)
-                }
-                .padding(24)
-                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 20))
-            }
         }
     }
 
@@ -320,113 +256,6 @@ struct VideosView: View {
         loading = items.isEmpty
         items = await library.loadVideosBySize()
         loading = false
-    }
-
-    private func compress(_ item: MediaItem) async {
-        isProcessing = true
-        batchStatusText = ""
-        progress = 0
-        do {
-            let res = try await VideoProcessingService.shared.compress(item: item, quality: quality) { p in
-                Task { @MainActor in progress = p }
-            }
-            isProcessing = false
-
-            switch afterBehavior {
-            case .ask:
-                pendingResult = res
-            case .deleteOriginal:
-                await deleteOriginal(res)
-            case .keepBoth:
-                history.recordOptimization(
-                    category: "Video comprimido",
-                    count: 1,
-                    savedBytes: res.savedBytes,
-                    deletedOriginal: false
-                )
-                resultText = "Copia guardada (\(Format.bytes(res.outputBytes)))."
-                await load()
-            }
-        } catch {
-            isProcessing = false
-            errorText = error.localizedDescription
-        }
-    }
-
-    private func runBatchCompression() async {
-        let targets = selectedBatchItems
-        guard !targets.isEmpty else { return }
-        isProcessing = true
-        progress = 0
-        batchStatusText = "Preparando lote de \(targets.count) videos…"
-
-        let batch = await VideoProcessingService.shared.compressBatch(
-            items: targets,
-            quality: quality
-        ) { current, total, itemProg in
-            Task { @MainActor in
-                let overall = (Double(current - 1) + itemProg) / Double(max(1, total))
-                progress = min(1.0, max(0, overall))
-                batchStatusText = "Video \(current) de \(total) · \(Int((itemProg * 100).rounded()))%"
-            }
-        }
-
-        isProcessing = false
-        batchSelected.removeAll()
-
-        if batch.successes.isEmpty {
-            errorText = "Esos videos ya estaban muy optimizados y no se podían reducir más con esta calidad."
-            return
-        }
-
-        switch afterBehavior {
-        case .ask:
-            pendingBatchResult = batch
-        case .deleteOriginal:
-            await deleteBatchOriginals(batch)
-        case .keepBoth:
-            history.recordOptimization(
-                category: "Lote de videos",
-                count: batch.successes.count,
-                savedBytes: batch.totalSavedBytes,
-                deletedOriginal: false
-            )
-            await load()
-            resultText = "Se guardaron \(batch.successes.count) videos comprimidos."
-        }
-    }
-
-    private func deleteOriginal(_ res: VideoOperationResult) async {
-        let ok = await library.delete(assets: [res.originalItem.asset])
-        history.recordOptimization(
-            category: "Video comprimido",
-            count: 1,
-            savedBytes: res.savedBytes,
-            deletedOriginal: ok
-        )
-        await load()
-        if ok {
-            resultText = "Ganaste \(Format.bytes(res.savedBytes)). Vaciá “Eliminados recientemente” en Fotos para liberar el espacio en iCloud."
-        } else {
-            resultText = "Se guardó el video nuevo y se conservó el original."
-        }
-    }
-
-    private func deleteBatchOriginals(_ batch: BatchVideoResult) async {
-        let originals = batch.successes.map(\.originalItem.asset)
-        let ok = await library.delete(assets: originals)
-        history.recordOptimization(
-            category: "Lote de videos",
-            count: batch.successes.count,
-            savedBytes: batch.totalSavedBytes,
-            deletedOriginal: ok
-        )
-        await load()
-        if ok {
-            resultText = "Comprimiste \(batch.successes.count) videos y ganaste \(Format.bytes(batch.totalSavedBytes)). Vaciá “Eliminados recientemente” en Fotos."
-        } else {
-            resultText = "Videos comprimidos guardados; se conservaron los originales."
-        }
     }
 }
 

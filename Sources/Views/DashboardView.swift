@@ -5,6 +5,8 @@ struct DashboardView: View {
     @EnvironmentObject private var analyzer: DuplicateAnalyzerService
     @EnvironmentObject private var history: CleaningHistoryService
     @EnvironmentObject private var certReminder: CertificateReminderService
+    @EnvironmentObject private var bgJobs: BackgroundJobService
+    @AppStorage(AutoCleanDefaults.pilotEnabledKey) private var pilotEnabled = false
     let go: (AppTab) -> Void
 
     @State private var storage: DeviceStorageInfo? = Format.deviceStorage()
@@ -15,6 +17,7 @@ struct DashboardView: View {
                 VStack(spacing: 16) {
                     if library.hasAccess {
                         storageHeroCard
+                        autoPilotHeroCard
                         mediaFootprintCard
                         if history.totalBytesFreed > 0 || history.pendingTrashBytes > 0 {
                             recoveryBannerCard
@@ -114,6 +117,71 @@ struct DashboardView: View {
         }
         .padding(18)
         .background(.background, in: RoundedRectangle(cornerRadius: 22))
+    }
+
+    private var autoPilotHeroCard: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 12) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 13)
+                        .fill(
+                            LinearGradient(
+                                colors: [.indigo, .purple],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing
+                            )
+                        )
+                        .frame(width: 44, height: 44)
+                    Image(systemName: "bolt.badge.automatic.fill")
+                        .font(.title3.bold())
+                        .foregroundStyle(.white)
+                }
+
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 6) {
+                        Text("Piloto Automático")
+                            .font(.headline)
+                        if pilotEnabled {
+                            Text("ACTIVO")
+                                .font(.caption2.bold())
+                                .foregroundStyle(.green)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background(Color.green.opacity(0.14), in: Capsule())
+                        }
+                    }
+                    Text("Comprime videos, Live Photos y fotos pesadas en 2º plano aunque minimices la app.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 0)
+            }
+
+            HStack(spacing: 10) {
+                Button {
+                    bgJobs.startAutoClean(autoAskDeleteWhenFinished: true)
+                } label: {
+                    Label(
+                        bgJobs.isRunning ? "Ejecutando…" : "Limpiar solo ahora",
+                        systemImage: "sparkles"
+                    )
+                    .font(.subheadline.bold())
+                    .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(bgJobs.isRunning)
+
+                NavigationLink {
+                    AutoCleanView()
+                } label: {
+                    Text("Configurar")
+                        .font(.subheadline.bold())
+                }
+                .buttonStyle(.bordered)
+            }
+        }
+        .padding(16)
+        .background(.background, in: RoundedRectangle(cornerRadius: 20))
     }
 
     private var mediaFootprintCard: some View {

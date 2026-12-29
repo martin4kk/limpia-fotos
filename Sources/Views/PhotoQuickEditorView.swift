@@ -284,15 +284,12 @@ struct PhotoQuickEditorView: View {
 
 struct EditorHubView: View {
     @EnvironmentObject private var library: PhotoLibraryService
-    @EnvironmentObject private var history: CleaningHistoryService
+    @EnvironmentObject private var bgJobs: BackgroundJobService
 
     @State private var mode = 0
     @State private var photoQuality: PhotoCompressQuality = .balanced
     @State private var deleteCompressedOriginals = true
     @State private var selectedToCompress = Set<String>()
-    @State private var compressingPhotos = false
-    @State private var compressIdx = 0
-    @State private var compressTotal = 0
 
     @State private var heavyPhotos: [MediaItem] = []
     @State private var recentPhotos: [MediaItem] = []
@@ -300,7 +297,6 @@ struct EditorHubView: View {
     @State private var loading = false
     @State private var selectedVideo: MediaItem?
     @State private var selectedPhoto: MediaItem?
-    @State private var resultText: String?
 
     private let columns = Array(repeating: GridItem(.flexible(), spacing: 4), count: 3)
 
@@ -338,13 +334,19 @@ struct EditorHubView: View {
         .navigationTitle("Compresor y editor")
         .navigationBarTitleDisplayMode(.inline)
         .safeAreaInset(edge: .bottom) {
-            if mode == 0 && !selectedToCompress.isEmpty && !compressingPhotos {
+            if mode == 0 && !selectedToCompress.isEmpty && !bgJobs.isRunning {
                 VStack {
                     Button {
-                        Task { await runPhotoBatchCompress() }
+                        let targets = selectedPhotoItems
+                        selectedToCompress.removeAll()
+                        bgJobs.startPhotoCompressBatch(
+                            items: targets,
+                            quality: photoQuality,
+                            deleteOriginals: deleteCompressedOriginals
+                        )
                     } label: {
                         Label(
-                            "Comprimir \(selectedToCompress.count) fotos · ~\(Format.bytes(estimatedPhotoSavings))",
+                            "Comprimir \(selectedToCompress.count) en 2º plano · ~\(Format.bytes(estimatedPhotoSavings))",
                             systemImage: "arrow.down.right.and.arrow.up.left"
                         )
                         .frame(maxWidth: .infinity)
@@ -356,32 +358,18 @@ struct EditorHubView: View {
                 .background(.ultraThinMaterial)
             }
         }
-        .overlay {
-            if compressingPhotos {
-                ZStack {
-                    Color.black.opacity(0.35).ignoresSafeArea()
-                    VStack(spacing: 12) {
-                        ProgressView(
-                            value: compressTotal > 0 ? Double(compressIdx) / Double(compressTotal) : 0
-                        )
-                        .progressViewStyle(.linear)
-                        .frame(width: 220)
-                        Text("Optimizando foto \(compressIdx) de \(compressTotal)…")
-                            .font(.headline)
-                    }
-                    .padding(24)
-                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 20))
-                }
+        .task(id: library.hasAccess) { await load() }
+        .onChange(of: bgJobs.isRunning) { _, running in
+            if !running {
+                Task { await load() }
             }
         }
-        .task(id: library.hasAccess) { await load() }
         .sheet(item: $selectedVideo) { item in
             VideoTrimmerView(item: item) { Task { await load() } }
         }
         .sheet(item: $selectedPhoto) { item in
             PhotoQuickEditorView(item: item) { Task { await load() } }
         }
-        .resultAlert($resultText)
     }
 
     private var photoCompressorSection: some View {
@@ -525,50 +513,5 @@ struct EditorHubView: View {
         recentPhotos = await p
         heavyPhotos = await h
         loading = false
-    }
-
-    private func runPhotoBatchCompress() async {
-        let targets = selectedPhotoItems
-        guard !targets.isEmpty else { return }
-        compressingPhotos = true
-        compressTotal = targets.count
-        compressIdx = 0
-
-        var successes: [VideoOperationResult] = []
-        for (i, item) in targets.enumerated() {
-            compressIdx = i + 1
-            if let res = try? await library.compressPhoto(item: item, quality: photoQuality) {
-                successes.append(res)
-            }
-        }
-
-        if successes.isEmpty {
-            compressingPhotos = false
-            resultText = "Esas fotos ya estaban optimizadas y no podían reducirse más."
-            return
-        }
-
-        let totalSaved = successes.reduce(Int64(0)) { $0 + $1.savedBytes }
-        var deletedOk = false
-        if deleteCompressedOriginals {
-            deletedOk = await library.delete(assets: successes.map(\.originalItem.asset))
-        }
-
-        history.recordOptimization(
-            category: "Compresión de fotos",
-            count: successes.count,
-            savedBytes: totalSaved,
-            deletedOriginal: deletedOk
-        )
-
-        selectedToCompress.removeAll()
-        compressingPhotos = false
-        await load()
-
-        if deletedOk {
-            resultText = "Comprimiste \(successes.count) fotos en HEIC y ganaste \(Format.bytes(totalSaved)). Vaciá “Eliminados recientemente” en Fotos."
-        } else {
-            resultText = "Se guardaron \(successes.count) copias optimizadas en tu galería."
-        }
     }
 }

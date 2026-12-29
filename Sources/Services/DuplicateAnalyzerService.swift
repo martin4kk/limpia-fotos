@@ -1,6 +1,7 @@
 import CryptoKit
 import Photos
 import UIKit
+import UserNotifications
 import Vision
 
 private struct CachedPhotoMetrics: Codable {
@@ -17,6 +18,8 @@ private struct CachedPhotoMetrics: Codable {
 
 @MainActor
 final class DuplicateAnalyzerService: ObservableObject {
+    static let shared = DuplicateAnalyzerService()
+
     @Published var isScanning = false
     @Published var scannedCount = 0
     @Published var totalCount = 0
@@ -26,6 +29,7 @@ final class DuplicateAnalyzerService: ObservableObject {
     @Published var lastScanDate: Date?
 
     private var scanTask: Task<Void, Never>?
+    private var scanBgTaskId: UIBackgroundTaskIdentifier = .invalid
 
     nonisolated private static var cacheURL: URL {
         let base = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
@@ -44,6 +48,7 @@ final class DuplicateAnalyzerService: ObservableObject {
     func cancel() {
         scanTask?.cancel()
         scanTask = nil
+        endScanBackgroundTask()
         isScanning = false
     }
 
@@ -58,14 +63,52 @@ final class DuplicateAnalyzerService: ObservableObject {
 
     func startScan() {
         guard !isScanning else { return }
+        BackgroundJobService.shared.requestNotificationPermissionIfNeeded()
         isScanning = true
         scannedCount = 0
         statusLabel = "Cargando galería…"
 
         scanTask = Task {
+            beginScanBackgroundTask()
             await performScan()
+            endScanBackgroundTask()
             isScanning = false
             scanTask = nil
+            if UIApplication.shared.applicationState != .active {
+                let totalSaved = Format.bytes(totalPotentialSavedBytes + totalBadPhotosBytes)
+                await BackgroundJobService.shared.notifyIfBackgrounded(
+                    title: "Escaneo IA completado",
+                    body: "Se detectaron \(groups.count) grupos y \(badPhotos.count) borrosas (\(totalSaved) recuperables)."
+                )
+            }
+        }
+    }
+
+    func runScanAwaitable() async {
+        if isScanning {
+            await scanTask?.value
+            return
+        }
+        isScanning = true
+        scannedCount = 0
+        statusLabel = "Analizando galería con IA…"
+        await performScan()
+        isScanning = false
+    }
+
+    private func beginScanBackgroundTask() {
+        endScanBackgroundTask()
+        scanBgTaskId = UIApplication.shared.beginBackgroundTask(withName: "LimpiaFotos.IAScan") { [weak self] in
+            Task { @MainActor in
+                self?.endScanBackgroundTask()
+            }
+        }
+    }
+
+    private func endScanBackgroundTask() {
+        if scanBgTaskId != .invalid {
+            UIApplication.shared.endBackgroundTask(scanBgTaskId)
+            scanBgTaskId = .invalid
         }
     }
 
